@@ -1,4 +1,4 @@
-import { ExportWeapons, type IUpgrade } from "warframe-public-export-plus";
+import { ExportWeapons, riven_unrollables, type IUpgrade } from "warframe-public-export-plus";
 import { getRandomElement, getRandomInt, getRandomReward } from "../services/rngService.ts";
 import { logger } from "../utils/logger.ts";
 
@@ -55,6 +55,52 @@ export const createVeiledRivenFingerprint = (meta: IUpgrade, IsSentinel: true | 
     return { challenge: fingerprintChallenge, IsSentinel };
 };
 
+type TRivenUpgradeEntry = NonNullable<IUpgrade["upgradeEntries"]>[number] & {
+    compatibilityTags?: readonly string[];
+};
+
+const isRoboticWeapon = (weaponType: string): boolean => {
+    // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition
+    const tags = ExportWeapons[weaponType]?.compatibilityTags;
+    return !!tags && (tags.includes("SENTINEL_WEAPON") || tags.includes("HOUND_WEAPON"));
+};
+
+const isRivenTraitAllowed = (
+    entry: TRivenUpgradeEntry,
+    asCurse: boolean,
+    fingerprint: IUnveiledRivenFingerprint
+): boolean => {
+    if (entry.compatibilityTags?.length) {
+        // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition
+        const weaponTags = ExportWeapons[fingerprint.compat]?.compatibilityTags;
+        if (!weaponTags || !entry.compatibilityTags.every(tag => weaponTags.includes(tag))) {
+            return false;
+        }
+    }
+    const restrictions = asCurse ? entry.curseRestrictions : entry.buffRestrictions;
+    if (restrictions) {
+        for (const restriction of restrictions) {
+            if (restriction == "NotSentinel") {
+                if (fingerprint.IsSentinel || isRoboticWeapon(fingerprint.compat)) {
+                    return false;
+                }
+            } else if (restriction == "NotGrimoire") {
+                if (fingerprint.compat.startsWith("/Lotus/Weapons/Tenno/Grimoire/")) {
+                    return false;
+                }
+            } else if (restriction == "DamageTypes") {
+                if (
+                    Object.hasOwn(riven_unrollables, fingerprint.compat) &&
+                    (riven_unrollables[fingerprint.compat] as readonly string[]).includes(entry.tag)
+                ) {
+                    return false;
+                }
+            }
+        }
+    }
+    return true;
+};
+
 export const createUnveiledRivenFingerprint = (
     meta: IUpgrade,
     IsSentinel: true | undefined
@@ -63,11 +109,9 @@ export const createUnveiledRivenFingerprint = (
         compat: getRandomElement(
             meta.compatibleItems!.filter(weaponType => {
                 // "Although Beast Companions had their weapons separated in Update 37.0, Veiled Companion Riven mods can still only become mods for Robotic Weapons." (https://wiki.warframe.com/w/Riven%20Mods)
-                // ^ To be faithful to this, we're checking for the SENTINEL_WEAPON compatibility tag instead of the "SentinelWeapons" productCategory.
-                const isSentinelWeapon =
-                    // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition
-                    (ExportWeapons[weaponType]?.compatibilityTags?.indexOf("SENTINEL_WEAPON") ?? -1) != -1;
-                return IsSentinel ? isSentinelWeapon : !isSentinelWeapon;
+                // ^ To be faithful to this, we're checking for the SENTINEL_WEAPON / HOUND_WEAPON compatibility tags instead of the "SentinelWeapons" productCategory.
+                const robotic = isRoboticWeapon(weaponType);
+                return IsSentinel ? robotic : !robotic;
             })
         )!,
         lim: 0,
@@ -100,7 +144,9 @@ export const randomiseRivenStats = (
 
     while (fingerprint.buffs.length < numBuffs) {
         const entry = getRandomElement(
-            meta.upgradeEntries!.filter(x => x.canBeBuff && !x.isAdvancedTrait && !isUsed(x.tag))
+            meta.upgradeEntries!.filter(
+                x => x.canBeBuff && !x.isAdvancedTrait && !isUsed(x.tag) && isRivenTraitAllowed(x, false, fingerprint)
+            )
         );
         if (!entry) {
             logger.warn(`no unused buff left, riven has ${fingerprint.buffs.length}/${numBuffs}`);
@@ -111,7 +157,9 @@ export const randomiseRivenStats = (
 
     while (fingerprint.curses.length < numCurses) {
         const entry = getRandomElement(
-            meta.upgradeEntries!.filter(x => x.canBeCurse && !x.isAdvancedTrait && !isUsed(x.tag))
+            meta.upgradeEntries!.filter(
+                x => x.canBeCurse && !x.isAdvancedTrait && !isUsed(x.tag) && isRivenTraitAllowed(x, true, fingerprint)
+            )
         );
         if (!entry) {
             logger.warn(`no unused curse left, riven has ${fingerprint.curses.length}/${numCurses}`);
